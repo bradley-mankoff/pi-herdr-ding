@@ -53,6 +53,8 @@ type SandboxOptions = {
 	outsideHerdr?: boolean;
 	/** Ask the stand-in extension to hold the first turn's sound. */
 	holdFirstTurn?: boolean;
+	/** The command pi-herdr-ding runs before a turn settles, when the test names one. */
+	holdCommand?: string;
 };
 
 /** One test's private place to run a session: a temporary HOME, repo and stand-in bin, the
@@ -64,8 +66,10 @@ type Sandbox = {
 	agentDir: string;
 	afplayLog: string;
 	herdrLog: string;
+	holdCwdLog: string;
 	outsideHerdr: boolean;
 	holdFirstTurn: boolean;
+	holdCommand: string | undefined;
 };
 
 /** Puts a stand-in command first on the child's PATH that writes its arguments to the log
@@ -88,6 +92,7 @@ function makeSandbox(options: SandboxOptions = {}): Sandbox {
 	fs.mkdirSync(agentDir, { recursive: true });
 	const afplayLog = path.join(root, "afplay.log");
 	const herdrLog = path.join(root, "herdr.log");
+	const holdCwdLog = path.join(root, "hold-cwd.log");
 	writeStandIn(bin, "afplay", "DING_AFPLAY_LOG");
 	writeStandIn(bin, "herdr", "DING_HERDR_LOG");
 	return {
@@ -97,8 +102,10 @@ function makeSandbox(options: SandboxOptions = {}): Sandbox {
 		agentDir,
 		afplayLog,
 		herdrLog,
+		holdCwdLog,
 		outsideHerdr: options.outsideHerdr ?? false,
 		holdFirstTurn: options.holdFirstTurn ?? false,
+		holdCommand: options.holdCommand,
 	};
 }
 
@@ -127,10 +134,15 @@ function childEnv(sandbox: Sandbox): NodeJS.ProcessEnv {
 		PI_TELEMETRY: "0",
 		DING_AFPLAY_LOG: sandbox.afplayLog,
 		DING_HERDR_LOG: sandbox.herdrLog,
+		DING_HOLD_CWD_LOG: sandbox.holdCwdLog,
 	};
 	// The test process may itself run inside a herdr pane; a session starts inside herdr
 	// only where the test asks for it.
 	for (const key of Object.keys(child)) if (key.startsWith("HERDR_")) delete child[key];
+	// A hold command named in the test process's own environment is not part of the case:
+	// only a test that asks for one gives its session one.
+	delete child.PI_HERDR_DING_HOLD_COMMAND;
+	if (sandbox.holdCommand !== undefined) child.PI_HERDR_DING_HOLD_COMMAND = sandbox.holdCommand;
 	if (sandbox.holdFirstTurn) child.HOLD_FIRST_TURN = "1";
 	if (!sandbox.outsideHerdr) {
 		child.HERDR_ENV = "1";
@@ -271,6 +283,71 @@ test("a settled turn in a herdr pane plays the needs-attention sound", async () 
 
 		assert.deepEqual(calls, [NEEDS_ATTENTION_SOUND]);
 		assert.deepEqual(lines(sandbox.herdrLog), [], "no pop-up is shown");
+	} finally {
+		await session.stop();
+	}
+});
+
+test("a hold command that exits 0 keeps that turn silent", async () => {
+	const sandbox = makeSandbox({ holdCommand: "exit 0" });
+	const session = startRpcSession(sandbox);
+	try {
+		await session.turn("finish the turn");
+		const calls = await callsInSilence(sandbox.afplayLog);
+
+		assert.deepEqual(calls, []);
+	} finally {
+		await session.stop();
+	}
+});
+
+test("a hold command that exits nonzero plays the sound", async () => {
+	const sandbox = makeSandbox({ holdCommand: "exit 1" });
+	const session = startRpcSession(sandbox);
+	try {
+		await session.turn("finish the turn");
+		const calls = await waitForLines(sandbox.afplayLog, 1);
+
+		assert.deepEqual(calls, [NEEDS_ATTENTION_SOUND]);
+	} finally {
+		await session.stop();
+	}
+});
+
+test("a hold command that does not exist plays the sound", async () => {
+	const sandbox = makeSandbox({ holdCommand: "/nonexistent/pi-herdr-ding-hold-command" });
+	const session = startRpcSession(sandbox);
+	try {
+		await session.turn("finish the turn");
+		const calls = await waitForLines(sandbox.afplayLog, 1);
+
+		assert.deepEqual(calls, [NEEDS_ATTENTION_SOUND]);
+	} finally {
+		await session.stop();
+	}
+});
+
+test("a hold command still running after two seconds plays the sound and does not hold the turn", async () => {
+	const sandbox = makeSandbox({ holdCommand: "sleep 30" });
+	const session = startRpcSession(sandbox);
+	try {
+		await session.turn("finish the turn");
+		const calls = await waitForLines(sandbox.afplayLog, 1);
+
+		assert.deepEqual(calls, [NEEDS_ATTENTION_SOUND]);
+	} finally {
+		await session.stop();
+	}
+});
+
+test("a hold command runs in the session's working folder", async () => {
+	const sandbox = makeSandbox({ holdCommand: 'pwd >> "$DING_HOLD_CWD_LOG"' });
+	const session = startRpcSession(sandbox);
+	try {
+		await session.turn("finish the turn");
+		const [reported] = await waitForLines(sandbox.holdCwdLog, 1);
+
+		assert.equal(fs.realpathSync(reported), fs.realpathSync(sandbox.repo));
 	} finally {
 		await session.stop();
 	}
