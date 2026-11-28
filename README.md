@@ -9,7 +9,8 @@ not hide a silent cue. It plays nothing outside herdr, in a session without a sc
 mode, a Run node), or in a sub-agent.
 
 Another extension can hold the sound for one turn by emitting an event during the turn, for
-example when the session started work that carries on without you.
+example when the session started work that carries on without you. A command named in
+`PI_HERDR_DING_HOLD_COMMAND` can hold it the same way.
 
 The first version was built for Factory Bead `pi-herdr-ding-sy1`; the Factory's Spec is Epic
 `fac-o2r` in [github.com/bradley-mankoff/factory](https://github.com/bradley-mankoff/factory).
@@ -48,8 +49,26 @@ package ignores it and any other payload. Emit the event once per turn that shou
 silent, at any point during that turn; the hold is cleared when the turn settles, so the next
 turn plays again. A hold emitted while the session is idle applies to the next settled turn.
 
-The Factory's Project Manager uses this hold while one of its project's Runs is still moving
-and nothing waits on the Human.
+## Holding the sound with a command
+
+Set `PI_HERDR_DING_HOLD_COMMAND` to a command and the package runs it at the end of every
+turn in a session that would otherwise play. The command runs through `/bin/sh -c`, so it
+can be a plain command or a short shell line, and it runs in the session's working folder.
+Its output is discarded, so the check answers through its exit status alone. Exit 0 holds
+that turn's sound, the same as the event. Any other exit, a command that cannot
+start, or one still running after 2 seconds (the package kills it) plays the sound: a ding
+too many costs a moment, while a missed one can leave you away from a pane that needs you.
+Unset or empty means no command is run and every turn plays as before.
+
+The event and the command can be used together; either one holds the turn.
+
+```sh
+PI_HERDR_DING_HOLD_COMMAND="factory quiet --project ." pi
+```
+
+The Factory's `factory quiet --project <dir>` is one command to name here: it exits 0 when a
+Run of that project is running and nothing waits on the Human. It is a plain command, so any
+check that answers the same way can be named instead.
 
 ## How the sound is played
 
