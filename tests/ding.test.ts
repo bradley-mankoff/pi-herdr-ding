@@ -58,7 +58,8 @@ type SandboxOptions = {
 };
 
 /** One test's private place to run a session: a temporary HOME, repo and stand-in bin, the
- * log files the stand-ins write their calls to, and the case the test asked for. */
+ * log files the stand-ins and hold commands write their calls to, and the case the test
+ * asked for. */
 type Sandbox = {
 	root: string;
 	home: string;
@@ -139,9 +140,11 @@ function childEnv(sandbox: Sandbox): NodeJS.ProcessEnv {
 	// The test process may itself run inside a herdr pane; a session starts inside herdr
 	// only where the test asks for it.
 	for (const key of Object.keys(child)) if (key.startsWith("HERDR_")) delete child[key];
-	// A hold command named in the test process's own environment is not part of the case:
-	// only a test that asks for one gives its session one.
+	// A hold named in the test process's own environment, by the hold command variable or by
+	// the stand-in's switch, is not part of the case: only a test that asks for one gives its
+	// session one.
 	delete child.PI_HERDR_DING_HOLD_COMMAND;
+	delete child.HOLD_FIRST_TURN;
 	if (sandbox.holdCommand !== undefined) child.PI_HERDR_DING_HOLD_COMMAND = sandbox.holdCommand;
 	if (sandbox.holdFirstTurn) child.HOLD_FIRST_TURN = "1";
 	if (!sandbox.outsideHerdr) {

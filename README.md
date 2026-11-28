@@ -54,7 +54,8 @@ turn plays again. A hold emitted while the session is idle applies to the next s
 Set `PI_HERDR_DING_HOLD_COMMAND` to a command and the package runs it at the end of every
 turn in a session that would otherwise play. The command runs through `/bin/sh -c`, so it
 can be a plain command or a short shell line, and it runs in the session's working folder.
-Exit 0 holds that turn's sound, the same as the event. Any other exit, a command that cannot
+Its output is discarded, so the check answers through its exit status alone. Exit 0 holds
+that turn's sound, the same as the event. Any other exit, a command that cannot
 start, or one still running after 2 seconds (the package kills it) plays the sound: a ding
 too many costs a moment, while a missed one can leave you away from a pane that needs you.
 Unset or empty means no command is run and every turn plays as before.

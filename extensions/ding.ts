@@ -24,8 +24,9 @@ const HOLD_COMMAND_TIMEOUT_MS = 2000;
 
 /** Runs the hold command through the shell in the session's folder and reports whether it
  * said to hold the sound. The command gets its own process group, so the timeout kills
- * anything it started and the turn is not left waiting on them; an exit other than 0, a
- * command that cannot start and a command that outlives the timeout all mean play. */
+ * anything it started and the turn is not left waiting on them. Every failure means play:
+ * an exit other than 0, which is also how the shell reports a command it cannot find, and a
+ * command still running at the deadline. */
 function commandHolds(command: string, cwd: string): Promise<boolean> {
 	return new Promise((resolve) => {
 		let done = false;
@@ -44,6 +45,8 @@ function commandHolds(command: string, cwd: string): Promise<boolean> {
 				stdio: "ignore",
 			});
 		} catch {
+			// Only a shell that will not start lands here; a command the shell cannot find is
+			// the ordinary nonzero exit handled below.
 			finish(false);
 			return;
 		}
@@ -65,8 +68,8 @@ export default function ding(pi: ExtensionAPI): void {
 	// herdr, where no one is waiting on a herdr pane to hear this sound.
 	if (process.env.HERDR_ENV !== "1" || !process.env.HERDR_PANE_ID) return;
 
-	/** The command named in the environment, or undefined when the sound is held only by
-	 * the event. */
+	/** The command named in the environment, or undefined when none is named and only the
+	 * event can hold the sound. */
 	const holdCommand = process.env[HOLD_COMMAND_ENV]?.trim() || undefined;
 
 	/** Whether the turn in progress was held, by the event or by the command. It is cleared
