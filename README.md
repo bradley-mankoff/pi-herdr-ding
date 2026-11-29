@@ -6,7 +6,8 @@ sound means the turn is over and it is your turn.
 
 It plays whether or not you are looking at the pane: a dim screen or a moment away should
 not hide a silent cue. It plays nothing outside herdr, in a session without a screen (print
-mode, a Run node), or in a sub-agent.
+mode, a Run node), in a sub-agent, or for a turn you stopped with Escape, since pressing
+Escape already puts you at the pane.
 
 Another extension can hold the sound for one turn by emitting an event during the turn, for
 example when the session started work that carries on without you. A command named in
