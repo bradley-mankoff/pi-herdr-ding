@@ -34,6 +34,9 @@ const ISOLATED_PI_SWITCHES = ["-ne", "-ns", "-np", "-nc", "--no-mcp"];
 /** The model the reply provider serves, so every turn ends with no network. */
 const REPLY_MODEL = "reply-test/reply";
 
+/** The reply provider's model that answers only when aborted, for a turn stopped mid-reply. */
+const SLOW_REPLY_MODEL = "reply-test/slow-reply";
+
 /** How many milliseconds a test waits before reading a log again. */
 const POLL_MS = 20;
 
@@ -162,12 +165,17 @@ function extensionArgs(extensions: string[]): string[] {
 type PiSession = {
 	/** Sends one message and waits for its turn to settle. */
 	turn: (message: string) => Promise<void>;
+	/** Sends one message, waits for the turn to start, stops it with pi's abort command, and
+	 * waits for it to settle. */
+	abortTurn: (message: string) => Promise<void>;
+	/** Switches the session to another model and waits for pi's answer. */
+	setModel: (model: string) => Promise<void>;
 	stop: () => Promise<void>;
 };
 
 /** A pi session in RPC mode with the ding, the reply provider and the hold stand-in loaded
  * in that order, so the ding has its hold listener before the stand-in emits. */
-function startRpcSession(sandbox: Sandbox): PiSession {
+function startRpcSession(sandbox: Sandbox, model = REPLY_MODEL): PiSession {
 	const extensions = [ding, testProvider, holdExtension];
 	const child: ChildProcess = spawn(
 		piOnPath(),
@@ -177,15 +185,19 @@ function startRpcSession(sandbox: Sandbox): PiSession {
 			...ISOLATED_PI_SWITCHES,
 			...extensionArgs(extensions),
 			"--model",
-			REPLY_MODEL,
+			model,
 		],
 		{ cwd: sandbox.repo, stdio: ["pipe", "pipe", "pipe"], env: childEnv(sandbox) },
 	);
 
+	/** Replies to a command, keyed by the command's id, until pi answers it. */
+	const answers = new Map<string, (response: { success: boolean; error?: string }) => void>();
 	let buffer = "";
 	let stderr = "";
+	let started = 0;
 	let settled = 0;
 	let sent = 0;
+	let commands = 0;
 	child.stdout!.setEncoding("utf8");
 	child.stdout!.on("data", (chunk: string) => {
 		buffer += chunk;
@@ -195,7 +207,16 @@ function startRpcSession(sandbox: Sandbox): PiSession {
 			buffer = buffer.slice(newline + 1);
 			newline = buffer.indexOf("\n");
 			if (!line) continue;
-			if ((JSON.parse(line) as { type?: string }).type === "agent_settled") settled += 1;
+			const event = JSON.parse(line) as { type?: string; id?: string; success?: boolean; error?: string };
+			if (event.type === "agent_start") started += 1;
+			if (event.type === "agent_settled") settled += 1;
+			if (event.type === "response" && event.id !== undefined) {
+				const answer = answers.get(event.id);
+				if (answer) {
+					answers.delete(event.id);
+					answer({ success: event.success === true, error: event.error });
+				}
+			}
 		}
 	});
 	child.stderr!.setEncoding("utf8");
@@ -203,19 +224,59 @@ function startRpcSession(sandbox: Sandbox): PiSession {
 		stderr += chunk;
 	});
 
-	const waitForSettled = async (count: number): Promise<void> => {
+	const waitFor = async (condition: () => boolean, wanted: string): Promise<void> => {
 		const start = Date.now();
-		while (settled < count) {
-			if (child.exitCode !== null) throw new Error(`pi exited before the turn ended\n${stderr}`);
-			if (Date.now() - start > PI_TIMEOUT_MS) throw new Error(`pi's turn never settled\n${stderr}`);
+		while (!condition()) {
+			if (child.exitCode !== null) throw new Error(`pi exited while waiting for ${wanted}\n${stderr}`);
+			if (Date.now() - start > PI_TIMEOUT_MS) throw new Error(`pi timed out waiting for ${wanted}\n${stderr}`);
 			await new Promise((resolve) => setTimeout(resolve, POLL_MS));
 		}
 	};
 
+	const waitForSettled = (count: number): Promise<void> => waitFor(() => settled >= count, "the turn to settle");
+	const waitForStarted = (count: number): Promise<void> => waitFor(() => started >= count, "the turn to start");
+
+	/** Sends one RPC command and waits for pi to answer it. */
+	const send = (command: Record<string, unknown>): Promise<void> => {
+		const id = `c${++commands}`;
+		const answer = new Promise<void>((resolve, reject) => {
+			const timer = setTimeout(() => {
+				answers.delete(id);
+				reject(new Error(`pi never answered ${String(command.type)}`));
+			}, PI_TIMEOUT_MS);
+			answers.set(id, (response) => {
+				clearTimeout(timer);
+				if (response.success) resolve();
+				else reject(new Error(`pi refused ${String(command.type)}: ${response.error}`));
+			});
+		});
+		child.stdin!.write(`${JSON.stringify({ ...command, id })}\n`);
+		return answer;
+	};
+
+	/** Sends a prompt without waiting on how the turn ends. */
+	const prompt = (message: string): void => {
+		child.stdin!.write(`${JSON.stringify({ type: "prompt", message, id: `p${++sent}` })}\n`);
+	};
+
 	const turn = async (message: string): Promise<void> => {
 		const wanted = settled + 1;
-		child.stdin!.write(`${JSON.stringify({ type: "prompt", message, id: `p${++sent}` })}\n`);
+		prompt(message);
 		await waitForSettled(wanted);
+	};
+
+	const abortTurn = async (message: string): Promise<void> => {
+		const startedWanted = started + 1;
+		const settledWanted = settled + 1;
+		prompt(message);
+		await waitForStarted(startedWanted);
+		await send({ type: "abort" });
+		await waitForSettled(settledWanted);
+	};
+
+	const setModel = async (wanted: string): Promise<void> => {
+		const slash = wanted.indexOf("/");
+		await send({ type: "set_model", provider: wanted.slice(0, slash), modelId: wanted.slice(slash + 1) });
 	};
 
 	const stop = async (): Promise<void> => {
@@ -232,7 +293,7 @@ function startRpcSession(sandbox: Sandbox): PiSession {
 		});
 	};
 
-	return { turn, stop };
+	return { turn, abortTurn, setModel, stop };
 }
 
 /** Runs one non-interactive session to its end with the ding loaded, and fails the test if
@@ -275,6 +336,26 @@ async function waitForLines(file: string, count: number, timeoutMs = 15000): Pro
 async function callsInSilence(file: string): Promise<string[]> {
 	await new Promise((resolve) => setTimeout(resolve, SOUND_WAIT_MS));
 	return lines(file);
+}
+
+/** Stops one turn in a slow-reply session, then runs an ordinary turn in the same session,
+ * and returns what the stand-in afplay heard for each: the stop's silence and the next
+ * turn's sound. */
+async function stoppedTurnThenOrdinaryTurn(
+	sandbox: Sandbox,
+): Promise<{ stopped: string[]; played: string[] }> {
+	const session = startRpcSession(sandbox, SLOW_REPLY_MODEL);
+	try {
+		await session.abortTurn("start a turn and stop it");
+		const stopped = await callsInSilence(sandbox.afplayLog);
+
+		await session.setModel(REPLY_MODEL);
+		await session.turn("finish the turn");
+		const played = await waitForLines(sandbox.afplayLog, 1);
+		return { stopped, played };
+	} finally {
+		await session.stop();
+	}
 }
 
 test("a settled turn in a herdr pane plays the needs-attention sound", async () => {
@@ -371,6 +452,19 @@ test("a hold during a turn keeps that turn silent, and the next turn plays", asy
 	} finally {
 		await session.stop();
 	}
+});
+
+test("a turn stopped with Escape plays no sound, and the next ordinary turn plays", async () => {
+	const { stopped, played } = await stoppedTurnThenOrdinaryTurn(makeSandbox());
+
+	assert.deepEqual(stopped, [], "the stopped turn ends in silence");
+	assert.deepEqual(played, [NEEDS_ATTENTION_SOUND]);
+});
+
+test("a hold emitted during a stopped turn does not silence the next turn", async () => {
+	const { played } = await stoppedTurnThenOrdinaryTurn(makeSandbox({ holdFirstTurn: true }));
+
+	assert.deepEqual(played, [NEEDS_ATTENTION_SOUND], "the stopped turn's hold is cleared");
 });
 
 test("outside herdr, a settled turn plays nothing", async () => {

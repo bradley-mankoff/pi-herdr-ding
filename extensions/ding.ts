@@ -85,9 +85,14 @@ export default function ding(pi: ExtensionAPI): void {
 		if (!holdCommand || !ctx.hasUI) return;
 		if (await commandHolds(holdCommand, ctx.cwd)) held = true;
 	});
-	pi.on("agent_settled", (_event, ctx) => {
+	pi.on("agent_settled", (event, ctx) => {
 		const wasHeld = held;
 		held = false;
+		// The Human stopped the turn with Escape, so whoever ended it is at the pane already and
+		// a sound tells him nothing. The hold is still cleared above, so the next turn starts
+		// fresh. pi skips agent_before_settle for a stopped turn, so this is the only place the
+		// stop can be seen.
+		if (event.aborted) return;
 		// A print-mode session and a Run node have no screen; only a session someone can see
 		// should tell the Human its turn is over.
 		if (!ctx.hasUI || wasHeld) return;
