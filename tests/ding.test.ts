@@ -338,6 +338,26 @@ async function callsInSilence(file: string): Promise<string[]> {
 	return lines(file);
 }
 
+/** Stops one turn in a slow-reply session, then runs an ordinary turn in the same session,
+ * and returns what the stand-in afplay heard for each: the stop's silence and the next
+ * turn's sound. */
+async function stoppedTurnThenOrdinaryTurn(
+	sandbox: Sandbox,
+): Promise<{ stopped: string[]; played: string[] }> {
+	const session = startRpcSession(sandbox, SLOW_REPLY_MODEL);
+	try {
+		await session.abortTurn("start a turn and stop it");
+		const stopped = await callsInSilence(sandbox.afplayLog);
+
+		await session.setModel(REPLY_MODEL);
+		await session.turn("finish the turn");
+		const played = await waitForLines(sandbox.afplayLog, 1);
+		return { stopped, played };
+	} finally {
+		await session.stop();
+	}
+}
+
 test("a settled turn in a herdr pane plays the needs-attention sound", async () => {
 	const sandbox = makeSandbox();
 	const session = startRpcSession(sandbox);
@@ -435,39 +455,16 @@ test("a hold during a turn keeps that turn silent, and the next turn plays", asy
 });
 
 test("a turn stopped with Escape plays no sound, and the next ordinary turn plays", async () => {
-	const sandbox = makeSandbox();
-	const session = startRpcSession(sandbox, SLOW_REPLY_MODEL);
-	try {
-		await session.abortTurn("think about an answer");
-		const stopped = await callsInSilence(sandbox.afplayLog);
+	const { stopped, played } = await stoppedTurnThenOrdinaryTurn(makeSandbox());
 
-		await session.setModel(REPLY_MODEL);
-		await session.turn("finish the turn");
-		const calls = await waitForLines(sandbox.afplayLog, 1);
-
-		assert.deepEqual(stopped, [], "the stopped turn ends in silence");
-		assert.deepEqual(calls, [NEEDS_ATTENTION_SOUND]);
-	} finally {
-		await session.stop();
-	}
+	assert.deepEqual(stopped, [], "the stopped turn ends in silence");
+	assert.deepEqual(played, [NEEDS_ATTENTION_SOUND]);
 });
 
 test("a hold emitted during a stopped turn does not silence the next turn", async () => {
-	const sandbox = makeSandbox({ holdFirstTurn: true });
-	const session = startRpcSession(sandbox, SLOW_REPLY_MODEL);
-	try {
-		await session.abortTurn("start a Run, then stop it");
-		const stopped = await callsInSilence(sandbox.afplayLog);
+	const { played } = await stoppedTurnThenOrdinaryTurn(makeSandbox({ holdFirstTurn: true }));
 
-		await session.setModel(REPLY_MODEL);
-		await session.turn("finish the turn");
-		const calls = await waitForLines(sandbox.afplayLog, 1);
-
-		assert.deepEqual(stopped, [], "the stopped turn ends in silence");
-		assert.deepEqual(calls, [NEEDS_ATTENTION_SOUND], "the stopped turn's hold is cleared");
-	} finally {
-		await session.stop();
-	}
+	assert.deepEqual(played, [NEEDS_ATTENTION_SOUND], "the stopped turn's hold is cleared");
 });
 
 test("outside herdr, a settled turn plays nothing", async () => {

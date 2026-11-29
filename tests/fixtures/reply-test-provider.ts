@@ -1,7 +1,6 @@
 /**
- * The outside service the pi-herdr-ding tests talk to: a pi provider that answers every
- * request with one line, so a turn can run to its end with no network. The reply is
- * immediate; the tests only need pi's settled turn.
+ * The outside service the pi-herdr-ding tests talk to: a pi provider whose "reply" model
+ * answers every request with one line at once, so a turn can run to its end with no network.
  *
  * Its "slow-reply" model answers only when the request is aborted, so a test can stop a
  * turn while the model is still thinking, as the Human stops one with Escape.
