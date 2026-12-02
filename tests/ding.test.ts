@@ -307,7 +307,7 @@ function startRpcSession(sandbox: Sandbox, model = REPLY_MODEL): PiSession {
 		const answer = new Promise<void>((resolve, reject) => {
 			const timer = setTimeout(() => {
 				answers.delete(id);
-				reject(new Error(`pi never answered ${String(command.type)}`));
+				reject(new Error(`pi never answered ${command.type}`));
 			}, PI_TIMEOUT_MS);
 
 			answers.set(id, (response) => {
@@ -316,7 +316,7 @@ function startRpcSession(sandbox: Sandbox, model = REPLY_MODEL): PiSession {
 				if (response.success) {
 					resolve();
 				} else {
-					reject(new Error(`pi refused ${String(command.type)}: ${response.error}`));
+					reject(new Error(`pi refused ${command.type}: ${response.error}`));
 				}
 			});
 		});
