@@ -8,10 +8,16 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 export default function holdTestExtension(pi: ExtensionAPI): void {
-	if (process.env.HOLD_FIRST_TURN !== "1") return;
+	if (process.env.HOLD_FIRST_TURN !== "1") {
+		return;
+	}
+
 	let held = false;
 	pi.on("agent_start", () => {
-		if (held) return;
+		if (held) {
+			return;
+		}
+
 		held = true;
 		pi.events.emit("pi-herdr-ding:hold", { reason: "a Run is still moving" });
 	});

@@ -6,13 +6,8 @@
  * turn while the model is still thinking, as the Human stops one with Escape.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import {
-	createAssistantMessageEventStream,
-	type Api,
-	type AssistantMessage,
-	type Model,
-	type SimpleStreamOptions,
-} from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
 
 const api = "reply-test";
 
@@ -20,7 +15,7 @@ const replyModel = {
 	id: "reply",
 	name: "reply",
 	reasoning: false,
-	input: ["text"] as ("text" | "image")[],
+	input: ["text"] as Array<"text" | "image">,
 	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 	contextWindow: 100_000,
 	maxTokens: 4096,
@@ -64,20 +59,30 @@ function slowReplyStream(requested: Model<Api>, options?: SimpleStreamOptions) {
 	const stream = createAssistantMessageEventStream();
 	const pending = { ...assistantReply(requested), content: [], stopReason: "pending" as const };
 	queueMicrotask(() => stream.push({ type: "start", partial: pending }));
+
 	const stop = (): void => {
 		const aborted = abortedReply(requested);
 		stream.push({ type: "error", reason: "aborted", error: aborted });
 		stream.end(aborted);
 	};
+
 	const signal = options?.signal;
-	if (signal?.aborted) stop();
-	else signal?.addEventListener("abort", stop, { once: true });
+
+	if (signal?.aborted) {
+		stop();
+	} else {
+		signal?.addEventListener("abort", stop, { once: true });
+	}
+
 	return stream;
 }
 
 export default function replyTestProvider(pi: ExtensionAPI): void {
 	const streamSimple = (requested: Model<Api>, _context: unknown, options?: SimpleStreamOptions) => {
-		if (requested.id === slowReplyModel.id) return slowReplyStream(requested, options);
+		if (requested.id === slowReplyModel.id) {
+			return slowReplyStream(requested, options);
+		}
+
 		const reply = assistantReply(requested);
 		const stream = createAssistantMessageEventStream();
 		queueMicrotask(() => {
@@ -87,6 +92,7 @@ export default function replyTestProvider(pi: ExtensionAPI): void {
 			stream.push({ type: "text_end", contentIndex: 0, content: "answered", partial: reply });
 			stream.push({ type: "done", reason: "stop", message: reply });
 		});
+
 		return stream;
 	};
 
