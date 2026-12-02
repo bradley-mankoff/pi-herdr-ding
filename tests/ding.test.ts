@@ -10,14 +10,14 @@
  * the tests care which command pi runs at the end of a turn, not how the file is shaped.
  */
 import assert from "node:assert/strict";
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const repoRoot = path.resolve(import.meta.dirname, "..");
 const ding = path.join(repoRoot, "extensions", "ding.ts");
 const testProvider = path.join(repoRoot, "tests", "fixtures", "reply-test-provider.ts");
 const holdExtension = path.join(repoRoot, "tests", "fixtures", "hold-test-extension.ts");
@@ -41,7 +41,7 @@ const SLOW_REPLY_MODEL = "reply-test/slow-reply";
 const POLL_MS = 20;
 
 /** How long a turn or a one-shot session may take before the test calls it stuck. */
-const PI_TIMEOUT_MS = 20000;
+const PI_TIMEOUT_MS = 20_000;
 
 /** Long enough for a sound call to arrive if one were coming, so a test can read silence. */
 const SOUND_WAIT_MS = 1000;
@@ -99,6 +99,7 @@ function makeSandbox(options: SandboxOptions = {}): Sandbox {
 	const holdCwdLog = path.join(root, "hold-cwd.log");
 	writeStandIn(bin, "afplay", "DING_AFPLAY_LOG");
 	writeStandIn(bin, "herdr", "DING_HERDR_LOG");
+
 	return {
 		root,
 		home,
@@ -114,7 +115,7 @@ function makeSandbox(options: SandboxOptions = {}): Sandbox {
 }
 
 /** The test process's PATH entries: the child's PATH starts with the stand-ins, then these. */
-function pathEntries(): string[] {
+function pathEntries(): Array<string> {
 	return (process.env.PATH ?? "").split(":").filter(Boolean);
 }
 
@@ -123,7 +124,11 @@ function piOnPath(): string {
 	const found = pathEntries()
 		.map((entry) => path.join(entry, "pi"))
 		.find((file) => fs.existsSync(file));
-	if (!found) throw new Error("the tests need pi on PATH");
+
+	if (!found) {
+		throw new Error("the tests need pi on PATH");
+	}
+
 	return found;
 }
 
@@ -140,25 +145,39 @@ function childEnv(sandbox: Sandbox): NodeJS.ProcessEnv {
 		DING_HERDR_LOG: sandbox.herdrLog,
 		DING_HOLD_CWD_LOG: sandbox.holdCwdLog,
 	};
+
 	// The test process may itself run inside a herdr pane; a session starts inside herdr
 	// only where the test asks for it.
-	for (const key of Object.keys(child)) if (key.startsWith("HERDR_")) delete child[key];
+	for (const key of Object.keys(child)) {
+		if (key.startsWith("HERDR_")) {
+			delete child[key];
+		}
+	}
+
 	// A hold named in the test process's own environment, by the hold command variable or by
 	// the stand-in's switch, is not part of the case: only a test that asks for one gives its
 	// session one.
 	delete child.PI_HERDR_DING_HOLD_COMMAND;
 	delete child.HOLD_FIRST_TURN;
-	if (sandbox.holdCommand !== undefined) child.PI_HERDR_DING_HOLD_COMMAND = sandbox.holdCommand;
-	if (sandbox.holdFirstTurn) child.HOLD_FIRST_TURN = "1";
+
+	if (sandbox.holdCommand !== undefined) {
+		child.PI_HERDR_DING_HOLD_COMMAND = sandbox.holdCommand;
+	}
+
+	if (sandbox.holdFirstTurn) {
+		child.HOLD_FIRST_TURN = "1";
+	}
+
 	if (!sandbox.outsideHerdr) {
 		child.HERDR_ENV = "1";
 		child.HERDR_PANE_ID = herdrPaneId;
 	}
+
 	return child;
 }
 
 /** The `-e` pairs that load the given extensions into a session. */
-function extensionArgs(extensions: string[]): string[] {
+function extensionArgs(extensions: Array<string>): Array<string> {
 	return extensions.flatMap((extension) => ["-e", extension]);
 }
 
@@ -177,6 +196,7 @@ type PiSession = {
  * in that order, so the ding has its hold listener before the stand-in emits. */
 function startRpcSession(sandbox: Sandbox, model = REPLY_MODEL): PiSession {
 	const extensions = [ding, testProvider, holdExtension];
+
 	const child: ChildProcess = spawn(
 		piOnPath(),
 		[
@@ -202,16 +222,29 @@ function startRpcSession(sandbox: Sandbox, model = REPLY_MODEL): PiSession {
 	child.stdout!.on("data", (chunk: string) => {
 		buffer += chunk;
 		let newline = buffer.indexOf("\n");
+
 		while (newline >= 0) {
 			const line = buffer.slice(0, newline).replace(/\r$/, "");
 			buffer = buffer.slice(newline + 1);
 			newline = buffer.indexOf("\n");
-			if (!line) continue;
+
+			if (!line) {
+				continue;
+			}
+
 			const event = JSON.parse(line) as { type?: string; id?: string; success?: boolean; error?: string };
-			if (event.type === "agent_start") started += 1;
-			if (event.type === "agent_settled") settled += 1;
+
+			if (event.type === "agent_start") {
+				started += 1;
+			}
+
+			if (event.type === "agent_settled") {
+				settled += 1;
+			}
+
 			if (event.type === "response" && event.id !== undefined) {
 				const answer = answers.get(event.id);
+
 				if (answer) {
 					answers.delete(event.id);
 					answer({ success: event.success === true, error: event.error });
@@ -226,9 +259,16 @@ function startRpcSession(sandbox: Sandbox, model = REPLY_MODEL): PiSession {
 
 	const waitFor = async (condition: () => boolean, wanted: string): Promise<void> => {
 		const start = Date.now();
+
 		while (!condition()) {
-			if (child.exitCode !== null) throw new Error(`pi exited while waiting for ${wanted}\n${stderr}`);
-			if (Date.now() - start > PI_TIMEOUT_MS) throw new Error(`pi timed out waiting for ${wanted}\n${stderr}`);
+			if (child.exitCode !== null) {
+				throw new Error(`pi exited while waiting for ${wanted}\n${stderr}`);
+			}
+
+			if (Date.now() - start > PI_TIMEOUT_MS) {
+				throw new Error(`pi timed out waiting for ${wanted}\n${stderr}`);
+			}
+
 			await new Promise((resolve) => setTimeout(resolve, POLL_MS));
 		}
 	};
@@ -239,18 +279,26 @@ function startRpcSession(sandbox: Sandbox, model = REPLY_MODEL): PiSession {
 	/** Sends one RPC command and waits for pi to answer it. */
 	const send = (command: Record<string, unknown>): Promise<void> => {
 		const id = `c${++commands}`;
+
 		const answer = new Promise<void>((resolve, reject) => {
 			const timer = setTimeout(() => {
 				answers.delete(id);
 				reject(new Error(`pi never answered ${String(command.type)}`));
 			}, PI_TIMEOUT_MS);
+
 			answers.set(id, (response) => {
 				clearTimeout(timer);
-				if (response.success) resolve();
-				else reject(new Error(`pi refused ${String(command.type)}: ${response.error}`));
+
+				if (response.success) {
+					resolve();
+				} else {
+					reject(new Error(`pi refused ${String(command.type)}: ${response.error}`));
+				}
 			});
 		});
+
 		child.stdin!.write(`${JSON.stringify({ ...command, id })}\n`);
+
 		return answer;
 	};
 
@@ -286,6 +334,7 @@ function startRpcSession(sandbox: Sandbox, model = REPLY_MODEL): PiSession {
 				child.kill("SIGKILL");
 				resolve();
 			}, 5000);
+
 			child.once("exit", () => {
 				clearTimeout(timer);
 				resolve();
@@ -298,7 +347,7 @@ function startRpcSession(sandbox: Sandbox, model = REPLY_MODEL): PiSession {
 
 /** Runs one non-interactive session to its end with the ding loaded, and fails the test if
  * pi does not finish; `modeArgs` picks print mode or JSON mode. */
-function runOneShot(sandbox: Sandbox, modeArgs: string[]): void {
+function runOneShot(sandbox: Sandbox, modeArgs: Array<string>): void {
 	const args = [
 		...ISOLATED_PI_SWITCHES,
 		...extensionArgs([ding, testProvider]),
@@ -306,35 +355,44 @@ function runOneShot(sandbox: Sandbox, modeArgs: string[]): void {
 		REPLY_MODEL,
 		...modeArgs,
 	];
+
 	const result = spawnSync(piOnPath(), args, {
 		cwd: sandbox.repo,
 		encoding: "utf8",
 		timeout: PI_TIMEOUT_MS,
 		env: childEnv(sandbox),
 	});
+
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 }
 
-function lines(file: string): string[] {
+function lines(file: string): Array<string> {
 	return fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
 }
 
-async function waitForLines(file: string, count: number, timeoutMs = 15000): Promise<string[]> {
+async function waitForLines(file: string, count: number, timeoutMs = 15_000): Promise<Array<string>> {
 	const start = Date.now();
+
 	for (;;) {
 		const written = lines(file);
-		if (written.length >= count) return written;
+
+		if (written.length >= count) {
+			return written;
+		}
+
 		if (Date.now() - start > timeoutMs) {
 			throw new Error(`${path.basename(file)} holds ${written.length} lines, not ${count}: ${written.join(" | ")}`);
 		}
+
 		await new Promise((resolve) => setTimeout(resolve, POLL_MS));
 	}
 }
 
 /** Waits out the time a sound call would take to arrive, then returns what the stand-in
  * heard, for a test that expects silence. */
-async function callsInSilence(file: string): Promise<string[]> {
+async function callsInSilence(file: string): Promise<Array<string>> {
 	await new Promise((resolve) => setTimeout(resolve, SOUND_WAIT_MS));
+
 	return lines(file);
 }
 
@@ -343,8 +401,9 @@ async function callsInSilence(file: string): Promise<string[]> {
  * turn's sound. */
 async function stoppedTurnThenOrdinaryTurn(
 	sandbox: Sandbox,
-): Promise<{ stopped: string[]; played: string[] }> {
+): Promise<{ stopped: Array<string>; played: Array<string> }> {
 	const session = startRpcSession(sandbox, SLOW_REPLY_MODEL);
+
 	try {
 		await session.abortTurn("start a turn and stop it");
 		const stopped = await callsInSilence(sandbox.afplayLog);
@@ -352,6 +411,7 @@ async function stoppedTurnThenOrdinaryTurn(
 		await session.setModel(REPLY_MODEL);
 		await session.turn("finish the turn");
 		const played = await waitForLines(sandbox.afplayLog, 1);
+
 		return { stopped, played };
 	} finally {
 		await session.stop();
@@ -361,6 +421,7 @@ async function stoppedTurnThenOrdinaryTurn(
 test("a settled turn in a herdr pane plays the needs-attention sound", async () => {
 	const sandbox = makeSandbox();
 	const session = startRpcSession(sandbox);
+
 	try {
 		await session.turn("finish the turn");
 		const calls = await waitForLines(sandbox.afplayLog, 1);
@@ -375,6 +436,7 @@ test("a settled turn in a herdr pane plays the needs-attention sound", async () 
 test("a hold command that exits 0 keeps that turn silent", async () => {
 	const sandbox = makeSandbox({ holdCommand: "exit 0" });
 	const session = startRpcSession(sandbox);
+
 	try {
 		await session.turn("finish the turn");
 		const calls = await callsInSilence(sandbox.afplayLog);
@@ -388,6 +450,7 @@ test("a hold command that exits 0 keeps that turn silent", async () => {
 test("a hold command that exits nonzero plays the sound", async () => {
 	const sandbox = makeSandbox({ holdCommand: "exit 1" });
 	const session = startRpcSession(sandbox);
+
 	try {
 		await session.turn("finish the turn");
 		const calls = await waitForLines(sandbox.afplayLog, 1);
@@ -401,6 +464,7 @@ test("a hold command that exits nonzero plays the sound", async () => {
 test("a hold command that does not exist plays the sound", async () => {
 	const sandbox = makeSandbox({ holdCommand: "/nonexistent/pi-herdr-ding-hold-command" });
 	const session = startRpcSession(sandbox);
+
 	try {
 		await session.turn("finish the turn");
 		const calls = await waitForLines(sandbox.afplayLog, 1);
@@ -414,6 +478,7 @@ test("a hold command that does not exist plays the sound", async () => {
 test("a hold command still running after two seconds plays the sound and does not hold the turn", async () => {
 	const sandbox = makeSandbox({ holdCommand: "sleep 30" });
 	const session = startRpcSession(sandbox);
+
 	try {
 		await session.turn("finish the turn");
 		const calls = await waitForLines(sandbox.afplayLog, 1);
@@ -427,6 +492,7 @@ test("a hold command still running after two seconds plays the sound and does no
 test("a hold command runs in the session's working folder", async () => {
 	const sandbox = makeSandbox({ holdCommand: 'pwd >> "$DING_HOLD_CWD_LOG"' });
 	const session = startRpcSession(sandbox);
+
 	try {
 		await session.turn("finish the turn");
 		const [reported] = await waitForLines(sandbox.holdCwdLog, 1);
@@ -440,6 +506,7 @@ test("a hold command runs in the session's working folder", async () => {
 test("a hold during a turn keeps that turn silent, and the next turn plays", async () => {
 	const sandbox = makeSandbox({ holdFirstTurn: true });
 	const session = startRpcSession(sandbox);
+
 	try {
 		await session.turn("start a Run that carries on by itself");
 		const held = await callsInSilence(sandbox.afplayLog);
@@ -470,6 +537,7 @@ test("a hold emitted during a stopped turn does not silence the next turn", asyn
 test("outside herdr, a settled turn plays nothing", async () => {
 	const sandbox = makeSandbox({ outsideHerdr: true });
 	const session = startRpcSession(sandbox);
+
 	try {
 		await session.turn("finish the turn");
 		const calls = await callsInSilence(sandbox.afplayLog);

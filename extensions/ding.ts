@@ -3,7 +3,8 @@
  * herdr pane tells the Human it is his turn even with herdr's own pi sound off. An
  * extension's event or a command named in the environment can hold one turn's sound.
  */
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 /** The macOS system sound the build chose: herdr's own request sound plays nothing with
@@ -30,14 +31,19 @@ const HOLD_COMMAND_TIMEOUT_MS = 2000;
 function commandHolds(command: string, cwd: string): Promise<boolean> {
 	return new Promise((resolve) => {
 		let done = false;
-		let timer: NodeJS.Timeout | undefined;
+
 		const finish = (holds: boolean): void => {
-			if (done) return;
+			if (done) {
+				return;
+			}
+
 			done = true;
-			if (timer !== undefined) clearTimeout(timer);
+			clearTimeout(timer);
 			resolve(holds);
 		};
+
 		let child: ChildProcess;
+
 		try {
 			child = spawn("/bin/sh", ["-c", command], {
 				cwd,
@@ -46,18 +52,25 @@ function commandHolds(command: string, cwd: string): Promise<boolean> {
 			});
 		} catch {
 			// Only a shell that will not start lands here; a command the shell cannot find is
-			// the ordinary nonzero exit handled below.
-			finish(false);
+			// the ordinary nonzero exit handled below. Nothing else is set up yet, so resolving here
+			// is the whole cleanup.
+			resolve(false);
+
 			return;
 		}
-		timer = setTimeout(() => {
+
+		const timer = setTimeout(() => {
 			try {
-				if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+				if (child.pid !== undefined) {
+					process.kill(-child.pid, "SIGKILL");
+				}
 			} catch {
 				// The command has already exited; its own result decides.
 			}
+
 			finish(false);
 		}, HOLD_COMMAND_TIMEOUT_MS);
+
 		child.on("error", () => finish(false));
 		child.on("exit", (code) => finish(code === 0));
 	});
@@ -66,7 +79,9 @@ function commandHolds(command: string, cwd: string): Promise<boolean> {
 export default function ding(pi: ExtensionAPI): void {
 	// herdr injects both values into every pane it runs; a session without them is outside
 	// herdr, where no one is waiting on a herdr pane to hear this sound.
-	if (process.env.HERDR_ENV !== "1" || !process.env.HERDR_PANE_ID) return;
+	if (process.env.HERDR_ENV !== "1" || !process.env.HERDR_PANE_ID) {
+		return;
+	}
 
 	/** The command named in the environment, or undefined when none is named and only the
 	 * event can hold the sound. */
@@ -82,20 +97,32 @@ export default function ding(pi: ExtensionAPI): void {
 		held = true;
 	});
 	pi.on("agent_before_settle", async (_event, ctx) => {
-		if (!holdCommand || !ctx.hasUI) return;
-		if (await commandHolds(holdCommand, ctx.cwd)) held = true;
+		if (!holdCommand || !ctx.hasUI) {
+			return;
+		}
+
+		if (await commandHolds(holdCommand, ctx.cwd)) {
+			held = true;
+		}
 	});
 	pi.on("agent_settled", (event, ctx) => {
 		const wasHeld = held;
 		held = false;
+
 		// The Human stopped the turn with Escape, so whoever ended it is at the pane already and
 		// a sound tells him nothing. The hold is still cleared above, so the next turn starts
 		// fresh. pi skips agent_before_settle for a stopped turn, so this is the only place the
 		// stop can be seen.
-		if (event.aborted) return;
+		if (event.aborted) {
+			return;
+		}
+
 		// A print-mode session and a Run node have no screen; only a session someone can see
 		// should tell the Human its turn is over.
-		if (!ctx.hasUI || wasHeld) return;
+		if (!ctx.hasUI || wasHeld) {
+			return;
+		}
+
 		// A sound that fails to play is not worth failing the turn over, and nothing waits on
 		// the result, so the callback drops afplay's error instead of reporting it.
 		execFile("afplay", [NEEDS_ATTENTION_SOUND], () => {});
