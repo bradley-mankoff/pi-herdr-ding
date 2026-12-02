@@ -16,6 +16,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const ding = path.join(repoRoot, "extensions", "ding.ts");
@@ -192,6 +193,19 @@ type PiSession = {
 	stop: () => Promise<void>;
 };
 
+/** One line of pi's RPC output: a turn marker or the answer to a command. Every field stays
+ * unknown until the comparisons below narrow it, so a line pi changed is ignored rather
+ * than misread. */
+type RpcEvent = {
+	type?: unknown;
+	id?: unknown;
+	success?: unknown;
+	error?: unknown;
+};
+
+/** An RPC command the tests send: stopping the turn or switching the reply model. */
+type RpcCommand = { type: "abort" } | { type: "set_model"; provider: string; modelId: string };
+
 /** A pi session in RPC mode with the ding, the reply provider and the hold stand-in loaded
  * in that order, so the ding has its hold listener before the stand-in emits. */
 function startRpcSession(sandbox: Sandbox, model = REPLY_MODEL): PiSession {
@@ -232,7 +246,7 @@ function startRpcSession(sandbox: Sandbox, model = REPLY_MODEL): PiSession {
 				continue;
 			}
 
-			const event = JSON.parse(line) as { type?: string; id?: string; success?: boolean; error?: string };
+			const event: RpcEvent = JSON.parse(line);
 
 			if (event.type === "agent_start") {
 				started += 1;
@@ -269,7 +283,7 @@ function startRpcSession(sandbox: Sandbox, model = REPLY_MODEL): PiSession {
 				throw new Error(`pi timed out waiting for ${wanted}\n${stderr}`);
 			}
 
-			await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+			await sleep(POLL_MS);
 		}
 	};
 
@@ -277,7 +291,7 @@ function startRpcSession(sandbox: Sandbox, model = REPLY_MODEL): PiSession {
 	const waitForStarted = (count: number): Promise<void> => waitFor(() => started >= count, "the turn to start");
 
 	/** Sends one RPC command and waits for pi to answer it. */
-	const send = (command: Record<string, unknown>): Promise<void> => {
+	const send = (command: RpcCommand): Promise<void> => {
 		const id = `c${++commands}`;
 
 		const answer = new Promise<void>((resolve, reject) => {
@@ -384,14 +398,14 @@ async function waitForLines(file: string, count: number, timeoutMs = 15_000): Pr
 			throw new Error(`${path.basename(file)} holds ${written.length} lines, not ${count}: ${written.join(" | ")}`);
 		}
 
-		await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+		await sleep(POLL_MS);
 	}
 }
 
 /** Waits out the time a sound call would take to arrive, then returns what the stand-in
  * heard, for a test that expects silence. */
 async function callsInSilence(file: string): Promise<Array<string>> {
-	await new Promise((resolve) => setTimeout(resolve, SOUND_WAIT_MS));
+	await sleep(SOUND_WAIT_MS);
 
 	return lines(file);
 }
@@ -418,7 +432,7 @@ async function stoppedTurnThenOrdinaryTurn(
 	}
 }
 
-test("a settled turn in a herdr pane plays the needs-attention sound", async () => {
+await test("a settled turn in a herdr pane plays the needs-attention sound", async () => {
 	const sandbox = makeSandbox();
 	const session = startRpcSession(sandbox);
 
@@ -433,7 +447,7 @@ test("a settled turn in a herdr pane plays the needs-attention sound", async () 
 	}
 });
 
-test("a hold command that exits 0 keeps that turn silent", async () => {
+await test("a hold command that exits 0 keeps that turn silent", async () => {
 	const sandbox = makeSandbox({ holdCommand: "exit 0" });
 	const session = startRpcSession(sandbox);
 
@@ -447,7 +461,7 @@ test("a hold command that exits 0 keeps that turn silent", async () => {
 	}
 });
 
-test("a hold command that exits nonzero plays the sound", async () => {
+await test("a hold command that exits nonzero plays the sound", async () => {
 	const sandbox = makeSandbox({ holdCommand: "exit 1" });
 	const session = startRpcSession(sandbox);
 
@@ -461,7 +475,7 @@ test("a hold command that exits nonzero plays the sound", async () => {
 	}
 });
 
-test("a hold command that does not exist plays the sound", async () => {
+await test("a hold command that does not exist plays the sound", async () => {
 	const sandbox = makeSandbox({ holdCommand: "/nonexistent/pi-herdr-ding-hold-command" });
 	const session = startRpcSession(sandbox);
 
@@ -475,7 +489,7 @@ test("a hold command that does not exist plays the sound", async () => {
 	}
 });
 
-test("a hold command still running after two seconds plays the sound and does not hold the turn", async () => {
+await test("a hold command still running after two seconds plays the sound and does not hold the turn", async () => {
 	const sandbox = makeSandbox({ holdCommand: "sleep 30" });
 	const session = startRpcSession(sandbox);
 
@@ -489,7 +503,7 @@ test("a hold command still running after two seconds plays the sound and does no
 	}
 });
 
-test("a hold command runs in the session's working folder", async () => {
+await test("a hold command runs in the session's working folder", async () => {
 	const sandbox = makeSandbox({ holdCommand: 'pwd >> "$DING_HOLD_CWD_LOG"' });
 	const session = startRpcSession(sandbox);
 
@@ -503,7 +517,7 @@ test("a hold command runs in the session's working folder", async () => {
 	}
 });
 
-test("a hold during a turn keeps that turn silent, and the next turn plays", async () => {
+await test("a hold during a turn keeps that turn silent, and the next turn plays", async () => {
 	const sandbox = makeSandbox({ holdFirstTurn: true });
 	const session = startRpcSession(sandbox);
 
@@ -521,20 +535,20 @@ test("a hold during a turn keeps that turn silent, and the next turn plays", asy
 	}
 });
 
-test("a turn stopped with Escape plays no sound, and the next ordinary turn plays", async () => {
+await test("a turn stopped with Escape plays no sound, and the next ordinary turn plays", async () => {
 	const { stopped, played } = await stoppedTurnThenOrdinaryTurn(makeSandbox());
 
 	assert.deepEqual(stopped, [], "the stopped turn ends in silence");
 	assert.deepEqual(played, [NEEDS_ATTENTION_SOUND]);
 });
 
-test("a hold emitted during a stopped turn does not silence the next turn", async () => {
+await test("a hold emitted during a stopped turn does not silence the next turn", async () => {
 	const { played } = await stoppedTurnThenOrdinaryTurn(makeSandbox({ holdFirstTurn: true }));
 
 	assert.deepEqual(played, [NEEDS_ATTENTION_SOUND], "the stopped turn's hold is cleared");
 });
 
-test("outside herdr, a settled turn plays nothing", async () => {
+await test("outside herdr, a settled turn plays nothing", async () => {
 	const sandbox = makeSandbox({ outsideHerdr: true });
 	const session = startRpcSession(sandbox);
 
@@ -548,7 +562,7 @@ test("outside herdr, a settled turn plays nothing", async () => {
 	}
 });
 
-test("in print mode, where the session has no screen, a settled turn plays nothing", async () => {
+await test("in print mode, where the session has no screen, a settled turn plays nothing", async () => {
 	const sandbox = makeSandbox();
 	runOneShot(sandbox, PRINT_MODE_ARGS);
 	const calls = await callsInSilence(sandbox.afplayLog);
@@ -556,7 +570,7 @@ test("in print mode, where the session has no screen, a settled turn plays nothi
 	assert.deepEqual(calls, []);
 });
 
-test("in a sub-agent's JSON mode, a settled turn plays nothing", async () => {
+await test("in a sub-agent's JSON mode, a settled turn plays nothing", async () => {
 	const sandbox = makeSandbox();
 	runOneShot(sandbox, SUBAGENT_JSON_MODE_ARGS);
 	const calls = await callsInSilence(sandbox.afplayLog);
