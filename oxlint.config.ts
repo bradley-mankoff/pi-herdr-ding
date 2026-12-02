@@ -6,6 +6,8 @@ import { defineConfig } from "oxlint";
 export default defineConfig({
 	extends: [cloudflare],
 	env: cloudflare.env,
+	// Makes npm run lint report TypeScript compiler errors, since npm test strips types and nothing else type-checks.
+	options: { ...cloudflare.options, typeCheck: true },
 	ignorePatterns: [
 		...cloudflare.ignorePatterns,
 		".agents/**",

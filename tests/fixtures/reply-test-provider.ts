@@ -7,15 +7,18 @@
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
-import type { Api, AssistantMessage, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Model, ModelInputModality, SimpleStreamOptions, TranscriptContext } from "@earendil-works/pi-ai";
 
 const api = "reply-test";
+
+/** The reply models answer with text only, so the provider never offers image input. */
+const textOnlyInput: Array<ModelInputModality> = ["text"];
 
 const replyModel = {
 	id: "reply",
 	name: "reply",
 	reasoning: false,
-	input: ["text"] as Array<"text" | "image">,
+	input: textOnlyInput,
 	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 	contextWindow: 100_000,
 	maxTokens: 4096,
@@ -78,7 +81,7 @@ function slowReplyStream(requested: Model<Api>, options?: SimpleStreamOptions) {
 }
 
 export default function replyTestProvider(pi: ExtensionAPI): void {
-	const streamSimple = (requested: Model<Api>, _context: unknown, options?: SimpleStreamOptions) => {
+	const streamSimple = (requested: Model<Api>, _context: TranscriptContext, options?: SimpleStreamOptions) => {
 		if (requested.id === slowReplyModel.id) {
 			return slowReplyStream(requested, options);
 		}
