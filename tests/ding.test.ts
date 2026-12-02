@@ -17,6 +17,9 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { Type } from "typebox";
+import type { Static } from "typebox";
+import { Value } from "typebox/value";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const ding = path.join(repoRoot, "extensions", "ding.ts");
@@ -193,15 +196,16 @@ type PiSession = {
 	stop: () => Promise<void>;
 };
 
-/** One line of pi's RPC output: a turn marker or the answer to a command. Every field stays
- * unknown until the comparisons below narrow it, so a line pi changed is ignored rather
- * than misread. */
-type RpcEvent = {
-	type?: unknown;
-	id?: unknown;
-	success?: unknown;
-	error?: unknown;
-};
+/** One line of pi's RPC output: a turn marker or the answer to a command. Each line is decoded
+ * against this schema at the I/O boundary, so a line pi changed is ignored rather than misread. */
+const RpcEventSchema = Type.Object({
+	type: Type.Optional(Type.String()),
+	id: Type.Optional(Type.String()),
+	success: Type.Optional(Type.Boolean()),
+	error: Type.Optional(Type.String()),
+});
+
+type RpcEvent = Static<typeof RpcEventSchema>;
 
 /** An RPC command the tests send: stopping the turn or switching the reply model. */
 type RpcCommand = { type: "abort" } | { type: "set_model"; provider: string; modelId: string };
@@ -246,7 +250,13 @@ function startRpcSession(sandbox: Sandbox, model = REPLY_MODEL): PiSession {
 				continue;
 			}
 
-			const event: RpcEvent = JSON.parse(line);
+			const value: unknown = JSON.parse(line);
+
+			if (!Value.Check(RpcEventSchema, value)) {
+				continue;
+			}
+
+			const event: RpcEvent = value;
 
 			if (event.type === "agent_start") {
 				started += 1;
